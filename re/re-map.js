@@ -133,7 +133,8 @@
 
   function buildOverlay(T, D, C) {
     const res = (D.A || []).filter(a => a[0] === 'residential' && areaOf(a[2]) < 400000);
-    const blds = D.B.filter(b => !b[8] && !T.HIDE.has(b) && (b[0] === 'a' || (b[1] || 0) >= 5))
+    /* 대장으로 채운 건물(__vw)은 대장상 아파트일 때만 단지 색을 칠한다 (주변 빌라를 단지로 끌어오지 않게) */
+    const blds = D.B.filter(b => !b[8] && !T.HIDE.has(b) && (b.__vw ? b[0] === 'a' : (b[0] === 'a' || (b[1] || 0) >= 5)))
       .map(b => { const bn = bnorm(b[2]); return { b, c: cen(b[3]), used: false, bn, label: isLabel(bn) }; });
     const group = new THREE.Group(); group.name = 're-overlay'; T.scene.add(group);
     RE.group = group; RE.meshes = [];

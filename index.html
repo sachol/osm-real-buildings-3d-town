@@ -1196,7 +1196,24 @@ function vwJsonp(u,ms){return new Promise((ok,no)=>{const cb='__vw'+Date.now().t
   s.src=u+'&callback='+cb;document.head.appendChild(s);});}
 const vwBbox=f=>{let a=1e9,b=-1e9,c=1e9,d=-1e9;for(let i=0;i<f.length;i+=2){a=Math.min(a,f[i]);b=Math.max(b,f[i]);c=Math.min(c,f[i+1]);d=Math.max(d,f[i+1]);}return[a,b,c,d];};
 const vwPip=(x,z,f)=>{let c=false;for(let i=0,j=f.length-2;i<f.length;j=i,i+=2){const xi=f[i],zi=f[i+1],xj=f[j],zj=f[j+1];if((zi>z)!==(zj>z)&&x<(xj-xi)*(z-zi)/(zj-zi)+xi)c=!c;}return c;};
-function vwCfg(){if(qs.has('dump'))return null;/* 공개 데이터(data.js)에는 브이월드 데이터를 넣지 않는다 — 각자 키로 화면에서만 사용 */let k='';try{k=localStorage.getItem('town3d.vworldKey')||'';}catch(e){}return k?{key:k,domain:location.origin}:null;}
+function vwCfg(){if(qs.has('dump'))return null;/* 공개 데이터(data.js)에는 브이월드 데이터를 넣지 않는다 — 각자 키로 화면에서만 사용 */let k='',dm='';try{k=localStorage.getItem('town3d.vworldKey')||'';dm=localStorage.getItem('town3d.vworldDomain')||'';}catch(e){}
+  /* 키를 다른 주소로 발급받은 경우(내 홈페이지 등) town3d.vworldDomain 에 그 주소를 적어 둘 수 있다 */
+  return k?{key:k,domain:dm||location.origin}:null;}
+/* 건축물대장 주용도 코드 → 건물 종류 글자 (bLetter 와 같은 글자) */
+const vwKind=u=>{const c=String(u||'');return c==='02001'?'a':/^01/.test(c)?'d':/^02/.test(c)?'v':/^(03|04|07|14|15)/.test(c)?'c':/^06/.test(c)?'g':/^09/.test(c)?'h':/^10/.test(c)?'s':/^(17|18)/.test(c)?'i':'y';};
+const vwArea=f=>{let s=0;for(let i=0;i<f.length;i+=2){const j=(i+2)%f.length;s+=f[i]*f[j+1]-f[j]*f[i+1];}return Math.abs(s/2);};
+/* 빈 건물 채우기: 지도 원본(OSM)에 없는 건물을 건축물대장 도형·층수로 세운다 (다가구·빌라 주택가가 비어 보이지 않게).
+   OSM 건물과 조금이라도 겹치면 넣지 않는다. 이 화면에서만 쓰고 data.js 에는 넣지 않는다 */
+function vwFill(D,VW,R){const G=new Map(),C=60;
+  for(const b of D.B){if(b[8]===1)continue;const bb=vwBbox(b[3]);for(let x=Math.floor(bb[0]/C);x<=Math.floor(bb[1]/C);x++)for(let z=Math.floor(bb[2]/C);z<=Math.floor(bb[3]/C);z++){const k=x+','+z;let l=G.get(k);if(!l)G.set(k,l=[]);l.push({f:b[3],bb});}}
+  const covered=v=>{const[a0,a1,b0,b1]=v.bb;for(let x=Math.floor(a0/C);x<=Math.floor(a1/C);x++)for(let z=Math.floor(b0/C);z<=Math.floor(b1/C);z++)for(const o of G.get(x+','+z)||[]){
+      const ix=Math.min(a1,o.bb[1])-Math.max(a0,o.bb[0]),iz=Math.min(b1,o.bb[3])-Math.max(b0,o.bb[2]);if(ix<=0||iz<=0)continue;
+      if(vwPip(v.cx,v.cz,o.f))return true;const ox=(o.bb[0]+o.bb[1])/2,oz=(o.bb[2]+o.bb[3])/2;if(vwPip(ox,oz,v.f))return true;
+      if(ix*iz>.25*Math.min((a1-a0)*(b1-b0),(o.bb[1]-o.bb[0])*(o.bb[3]-o.bb[2])))return true;}return false;};
+  let n=0;for(const v of VW){if(v.used||Math.hypot(v.cx,v.cz)>R)continue;if(vwArea(v.f)<15||covered(v))continue;
+    const fl=Math.max(1,Math.min(v.fl||(v.h?Math.round(v.h/3):2),80)),h=v.h>=3&&v.h<700&&(!v.fl||v.h/v.fl>2&&v.h/v.fl<6)?v.h:0;
+    const b=[vwKind(v.use),fl,'',v.f.map(q=>Math.round(q*10)/10),h,0,'','',0,0,'','',0];b.__vw=1;D.B.push(b);n++;}
+  return n;}
 const vwProp=(p,...names)=>{for(const n of names){for(const k of[n,n.toUpperCase(),n.toLowerCase()])if(p[k]!=null&&p[k]!=='')return p[k];}return null;};
 async function vwPage(cfg,box,page,sig){const u=VW_API+'?service=data&version=2.0&request=GetFeature&data=LT_C_BLDGINFO&format=json&errorFormat=json&size=1000&page='+page+
     '&geometry=true&attribute=true&crs=EPSG:4326&geomFilter=BOX('+box.join(',')+')&key='+encodeURIComponent(cfg.key)+'&domain='+encodeURIComponent(cfg.domain);
@@ -1212,9 +1229,10 @@ async function enrichFloors(D,ctx,ui){const cfg=vwCfg();if(!cfg||ctx.R>5000)retu
       for(const f of feats){const pr=f.properties||{},g=f.geometry;if(!g)continue;const id=vwProp(pr,'gis_idntfc_no','bld_mnnm','id')+'|'+JSON.stringify(g.coordinates).slice(0,60);if(seen.has(id))continue;seen.add(id);
         const fl=+vwProp(pr,'grnd_flr','gro_flo_co','grnd_flr_cnt')||0,h=+vwProp(pr,'height','bld_hgt')||0;if(!fl&&!h)continue;
         const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];
-        const use=Object.values(pr).filter(v=>typeof v==='string').join(' ');
+        const use=String(vwProp(pr,'usability')||''),apt=use==='02001'||/아파트/.test(String(vwProp(pr,'bld_nm')||''));
         for(const pg of polys){const ring=pg[0];if(!ring||ring.length<4)continue;const f2=[];for(const[lo,la]of ring)f2.push((lo-lon0)*KX,(lat0-la)*KZ);
-          let cx=0,cz=0;for(let i=0;i<f2.length;i+=2){cx+=f2[i];cz+=f2[i+1];}cx/=f2.length/2;cz/=f2.length/2;VW.push({f:f2,cx,cz,fl,h,apt:/공동주택|아파트/.test(use)});}}}
+          if(f2[0]===f2[f2.length-2]&&f2[1]===f2[f2.length-1])f2.length-=2;
+          let cx=0,cz=0;for(let i=0;i<f2.length;i+=2){cx+=f2[i];cz+=f2[i+1];}cx/=f2.length/2;cz/=f2.length/2;VW.push({f:f2,cx,cz,fl,h,apt,use});}}}
     done++;UI.t(`건축물대장 층수 받는 중 (${done}/${boxes.length}) · ${VW.length.toLocaleString()}동`);};
   let next=0;await Promise.all(Array.from({length:4},async()=>{while(next<boxes.length){const b=boxes[next++];try{await work(b);}catch(e){err=e;done++;}}}));
   if(!VW.length){if(err)console.warn('층수 보강 실패:',err.message);D.floorsErr=err?err.message:'';return 0;}
@@ -1223,9 +1241,10 @@ async function enrichFloors(D,ctx,ui){const cfg=vwCfg();if(!cfg||ctx.R>5000)retu
   let n=0;for(const b of D.B){if(b[8])continue;const f=b[3];let cx=0,cz=0;for(let i=0;i<f.length;i+=2){cx+=f[i];cz+=f[i+1];}cx/=f.length/2;cz/=f.length/2;
     let best=null;for(const v of at(cx,cz)){if(cx<v.bb[0]||cx>v.bb[1]||cz<v.bb[2]||cz>v.bb[3])continue;if(vwPip(cx,cz,v.f)&&(!best||v.fl>best.fl))best=v;}
     if(!best){const bb=vwBbox(f);for(const v of at(cx,cz))if(v.cx>bb[0]&&v.cx<bb[1]&&v.cz>bb[2]&&v.cz<bb[3]&&vwPip(v.cx,v.cz,f)&&(!best||v.fl>best.fl))best=v;}
-    if(!best)continue;if(best.fl)b[1]=best.fl;if(best.h>=3&&best.h<700&&(!best.fl||best.h/best.fl>2&&best.h/best.fl<6))b[4]=best.h;else if(best.fl&&!(b[4]>0))b[4]=0;
+    if(!best)continue;best.used=true;if(best.fl)b[1]=best.fl;if(best.h>=3&&best.h<700&&(!best.fl||best.h/best.fl>2&&best.h/best.fl<6))b[4]=best.h;else if(best.fl&&!(b[4]>0))b[4]=0;
     if(best.apt&&(b[0]==='y'||b[0]==='v'))b[0]='a';n++;}
-  D.floors={src:'vworld',n,at:new Date().toISOString().slice(0,10)};return n;}
+  let add=0;try{add=vwFill(D,VW,R);}catch(e){console.warn('빈 건물 채우기 실패:',e);}
+  D.floors={src:'vworld',n,add,at:new Date().toISOString().slice(0,10)};return n;}
 /* 노선색: OSM colour 태그 → 없으면 수도권 노선 이름으로 */
 const SEOUL_LINES=[[/1호선|Line 1\b/i,0x0052A4],[/2호선|Line 2\b/i,0x00A84D],[/3호선|Line 3\b/i,0xEF7C1C],[/4호선|Line 4\b/i,0x00A5DE],[/5호선|Line 5\b/i,0x996CAC],[/6호선|Line 6\b/i,0xCD7C2F],
   [/7호선|Line 7\b/i,0x747F00],[/8호선|Line 8\b/i,0xE6186C],[/9호선|Line 9\b/i,0xBDB092],[/신분당/,0xD4003B],[/경의|중앙선/,0x77C4A3],[/수인|분당선/,0xFABE00],[/공항철도|AREX/i,0x0090D2],[/경춘/,0x0C8E72],[/우이신설/,0xB0CE18],[/신림선/,0x6789CA],[/GTX-?A/i,0x9A6292]];
