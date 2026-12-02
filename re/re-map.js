@@ -109,16 +109,40 @@
     out.setAttribute('position', new THREE.BufferAttribute(P, 3)); out.setAttribute('normal', new THREE.BufferAttribute(N, 3));
     return out;
   }
+  /* 건물 이름표: '101동'·'A동'·'가' 같은 번호표 건물은 어느 단지든 칠할 수 있고,
+     '골든맨션'·'○○사옥'처럼 고유 이름이 붙은 건물은 이름이 맞는 단지만 칠한다 (이웃 단지·빌딩을 가져가지 않게) */
+  const bnorm = s => String(s || '').toLowerCase().replace(/\(.*?\)|아파트|맨션|apt|[\s\-·,.;()]/g, '')
+    .replace(/제?(\d+)차/g, '$1차').replace(/(\d+|[a-z]|[가-힣])동$/, '');
+  const isLabel = n => /^[가-힣]?[\da-z]*$/.test(n);
+  const NOT_HOME = /교회|성당|사옥|본사|회관|경로당/;
+  const grams = s => { const g = new Set(); for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2)); return g; };
+  /* 'A.DITION'·'에이디션'처럼 표기가 달라도 4글자 이상 같은 부분이 있으면 같은 단지로 본다 */
+  const share4 = (a, b) => { for (let i = 0; i + 4 <= a.length; i++) if (b.includes(a.slice(i, i + 4))) return true; return false; };
+  /* 단지 이름 후보: '순복음(초원)' → 순복음, 초원 */
+  const complexNames = c => [c.name, c.reg && c.reg.bname, ...((String(c.name).match(/\(([^)]+)\)/g) || []).map(s => s.slice(1, -1)))].map(bnorm);
+  function nameFits(bn, names) {
+    if (NOT_HOME.test(bn)) return false;
+    return names.some(cn => {
+      if (!cn) return false;
+      if (cn.includes(bn) || bn.includes(cn) || share4(bn, cn)) return true;
+      const a = grams(bn), b = grams(cn);
+      let k = 0; a.forEach(x => { if (b.has(x)) k++; });
+      return a.size + b.size > 0 && 2 * k / (a.size + b.size) >= .4;
+    });
+  }
 
   function buildOverlay(T, D, C) {
     const res = (D.A || []).filter(a => a[0] === 'residential' && areaOf(a[2]) < 400000);
-    const blds = D.B.filter(b => !b[8] && !T.HIDE.has(b) && (b[0] === 'a' || (b[1] || 0) >= 5)).map(b => ({ b, c: cen(b[3]), used: false }));
+    const blds = D.B.filter(b => !b[8] && !T.HIDE.has(b) && (b[0] === 'a' || (b[1] || 0) >= 5))
+      .map(b => { const bn = bnorm(b[2]); return { b, c: cen(b[3]), used: false, bn, label: isLabel(bn) }; });
     const group = new THREE.Group(); group.name = 're-overlay'; T.scene.add(group);
     RE.group = group; RE.meshes = [];
     for (const c of C) {
+      const names = complexNames(c);
+      const free = o => !o.used && (o.label || nameFits(o.bn, names));
       const poly = res.find(a => pip(c.x, c.z, a[2]));
-      let mine = poly ? blds.filter(o => !o.used && pip(o.c[0], o.c[1], poly[2])) : [];
-      if (!mine.length) mine = blds.filter(o => !o.used && Math.hypot(o.c[0] - c.x, o.c[1] - c.z) < 70);
+      let mine = poly ? blds.filter(o => free(o) && pip(o.c[0], o.c[1], poly[2])) : [];
+      if (!mine.length) mine = blds.filter(o => free(o) && Math.hypot(o.c[0] - c.x, o.c[1] - c.z) < 70);
       mine.forEach(o => { o.used = true; });
       const mat = new THREE.MeshLambertMaterial({ color: NODATA.clone(), transparent: true, opacity: .93 });
       let mesh, top = 30;

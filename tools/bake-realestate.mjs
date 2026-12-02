@@ -177,6 +177,40 @@ async function nominatimRaw(D, q, accept) {
     return undefined;
   }
 }
+/* 브이월드 주소→좌표 (도로명 ROAD / 지번 PARCEL). 주소가 정확히 맞을 때만(status OK) 쓰므로 이름 검색보다 안전하다.
+   .env 의 VWORLD_API_KEY 가 있을 때만 쓴다. '웹사이트' 유형 키는 등록한 주소를 domain 으로 함께 보낸다(VWORLD_DOMAIN). */
+let vwEnv = null, vwOff = false;
+/* '상도동 12' 가 '상도동 12-3' 이나 '상도동 123' 에 맞지 않도록, 찾은 주소 바로 뒤에 숫자·'-'가 오면 다른 번지로 본다 */
+const sameAddr = want => t => {
+  const a = String(t).replace(/\s/g, ''), w = String(want).replace(/\s/g, ''), i = a.indexOf(w);
+  return i >= 0 && !/^[\d-]/.test(a.slice(i + w.length));
+};
+async function vworld(D, type, q, check) {
+  if (!vwEnv || !vwEnv.VWORLD_API_KEY || vwOff) return null;
+  const ck = 'v' + type + '|' + q, cache = geoLoad();
+  if (!(ck in cache)) {
+    const dom = vwEnv.VWORLD_DOMAIN || 'https://sachol.github.io';
+    const url = `https://api.vworld.kr/req/address?service=address&request=getcoord&version=2.0&crs=epsg:4326&refine=true&simple=false&format=json&type=${type}`
+      + `&address=${encodeURIComponent(q)}&key=${encodeURIComponent(vwEnv.VWORLD_API_KEY)}&domain=${encodeURIComponent(dom)}`;
+    await sleep(150);
+    let res;
+    try {
+      const j = JSON.parse(await getText(url, 2)).response || {};
+      if (j.status === 'OK') res = { p: [+j.result.point.y, +j.result.point.x], t: (j.refined && j.refined.text) || '' };
+      else if (j.status === 'NOT_FOUND') res = null;
+      else {
+        const msg = (j.error && (j.error.text || j.error.code)) || j.status;
+        if (/key|KEY|인증|도메인|INCORRECT|UNAVAILABLE/.test(String(msg))) { vwOff = true; console.warn('  ! 브이월드 키 오류로 브이월드 검색을 끕니다:', msg); }
+        else console.warn('  ! 브이월드 검색 실패:', q, msg);
+        return null; // 오류는 저장하지 않고 다음에 다시 시도
+      }
+    } catch (e) { console.warn('  ! 브이월드 검색 실패:', q, e.message); return null; }
+    cache[ck] = res;
+  }
+  const r = cache[ck];
+  if (!r || !check(r.t)) return null;
+  return toLocal(D, r.p[0], r.p[1]);
+}
 const isBuilding = Object.assign(r => r.place_rank >= 28 && r.category !== 'highway', { tag: 'b' });
 const dongBase = s => String(s).replace(/\d*가$|\d*동$/, '');
 /* 이름 검색 결과가 그 동 안의 건물·단지인지 */
@@ -249,6 +283,8 @@ function stationsOf(D, R) {
 /* ---------- 실행 ---------- */
 async function main() {
   const env = loadEnv();
+  vwEnv = env;
+  console.log(env.VWORLD_API_KEY ? '   브이월드 주소 검색: 사용' : '   브이월드 주소 검색: 키 없음(.env 의 VWORLD_API_KEY) — Nominatim 만 씁니다');
   const raw = fs.readFileSync(path.join(ROOT, 'data.js'), 'utf8');
   const D = JSON.parse(raw.slice(raw.indexOf('=') + 1).trim().replace(/;$/, ''));
   if (!D.lat0) throw new Error('data.js 에 기준 좌표(lat0)가 없습니다. 먼저 지도 데이터를 만들어 주세요.');
@@ -273,7 +309,10 @@ async function main() {
     if (!pt && !amb.has(norm(c.name))) { const m = matchOSM(idx, c.name); if (m) { pt = m.pt; how = 'osm'; } }
     if (!pt && c.T.length + c.R.length >= 3) {
       const city = '서울특별시 ' + SGG[c.sgg];
-      if (c.road) { pt = await nominatim(D, `${city} ${c.road}`, isBuilding); how = 'road'; }
+      /* 브이월드가 되돌려 준 정리된 주소에 우리가 찾은 도로명·번지가 그대로 있어야 인정 */
+      if (c.road) { pt = await vworld(D, 'ROAD', `${city} ${c.road}`, sameAddr(c.road)); how = 'vw-road'; }
+      if (!pt && /^\d+(-\d+)?$/.test(c.jibun)) { pt = await vworld(D, 'PARCEL', `${city} ${c.dong} ${c.jibun}`, sameAddr(c.dong + ' ' + c.jibun)); how = 'vw-jibun'; }
+      if (!pt && c.road) { pt = await nominatim(D, `${city} ${c.road}`, isBuilding); how = 'road'; }
       if (!pt && /^\d+(-\d+)?$/.test(c.jibun)) { pt = await nominatim(D, `${city} ${c.dong} ${c.jibun}`, isBuilding); how = 'jibun'; }
       if (!pt) { pt = await nominatim(D, `${c.dong} ${c.name}`, inDong(c.dong)); how = 'name+dong'; }
       if (!pt) how = '';

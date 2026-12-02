@@ -42,6 +42,7 @@ BAKE_CHANNEL=chrome BAKE_ADDR=노량진역 BAKE_R=3 node tools/bake.mjs   # 1) �
 node tools/bake-realestate.mjs                                      # 2) 실거래가·건축물대장
 ```
 2)에는 `.env` 파일에 공공데이터포털 인증키가 필요합니다(`.env.example` 참고). 키는 결과 파일에 들어가지 않고, `.env`는 Git에 올라가지 않습니다.
+`.env`에 브이월드 키(`VWORLD_API_KEY`)도 넣으면 단지 위치를 브이월드 도로명·지번 주소 검색으로 먼저 찾습니다. 되돌려 받은 주소가 실거래 자료의 도로명·번지와 똑같을 때만 핀을 세웁니다.
 위치를 못 찾은 단지는 `re/geocode-missing.json`에 남고, `re/geocode-overrides.json`에 `{"단지키": [위도, 경도]}`로 적어 주면 다음 생성 때 반영됩니다.
 
 ## 데이터 출처
